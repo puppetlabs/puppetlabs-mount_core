@@ -385,4 +385,65 @@ FSTAB
       end
     end
   end
+
+  describe 'post_resource_eval' do
+    let(:fake_target_object) { double('target_object', write: nil, backup: nil) } # rubocop:disable RSpec/VerifiedDoubles
+
+    before :each do
+      described_class.initvars
+      allow(described_class).to receive_messages(target_object: fake_target_object, target_records: [], to_file: '')
+    end
+
+    context 'when the real fstab target was flushed on Linux with systemd present' do
+      before :each do
+        allow(Facter).to receive(:value).with(:kernel).and_return 'Linux'
+        allow(File).to receive(:exist?).with('/run/systemd/system').and_return true
+        described_class.flush_target(described_class.default_target)
+      end
+
+      it 'runs systemctl daemon-reload' do
+        expect(described_class).to receive(:systemctl).with('daemon-reload')
+        described_class.post_resource_eval
+      end
+
+      it 'only reloads once, even if called again with nothing new flushed' do
+        allow(described_class).to receive(:systemctl)
+        described_class.post_resource_eval
+        expect(described_class).not_to receive(:systemctl)
+        described_class.post_resource_eval
+      end
+
+      it 'warns but does not raise if systemctl fails' do
+        allow(described_class).to receive(:systemctl).and_raise(Puppet::ExecutionFailure, 'boom')
+        expect(Puppet).to receive(:warning)
+        expect { described_class.post_resource_eval }.not_to raise_error
+      end
+    end
+
+    it 'does not reload when nothing was flushed' do
+      expect(described_class).not_to receive(:systemctl)
+      described_class.post_resource_eval
+    end
+
+    it 'does not reload when a different target was flushed' do
+      described_class.flush_target('/some/other/file')
+      expect(described_class).not_to receive(:systemctl)
+      described_class.post_resource_eval
+    end
+
+    it 'does not reload on non-Linux platforms' do
+      allow(Facter).to receive(:value).with(:kernel).and_return 'SunOS'
+      described_class.flush_target(described_class.default_target)
+      expect(described_class).not_to receive(:systemctl)
+      described_class.post_resource_eval
+    end
+
+    it 'does not reload when systemd is not present' do
+      allow(Facter).to receive(:value).with(:kernel).and_return 'Linux'
+      allow(File).to receive(:exist?).with('/run/systemd/system').and_return false
+      described_class.flush_target(described_class.default_target)
+      expect(described_class).not_to receive(:systemctl)
+      described_class.post_resource_eval
+    end
+  end
 end
