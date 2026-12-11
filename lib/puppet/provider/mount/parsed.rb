@@ -19,6 +19,7 @@ Puppet::Type.type(:mount).provide(
   @doc = 'Manages filesystem mounts'
 
   commands mountcmd: 'mount', umount: 'umount'
+  optional_commands systemctl: 'systemctl'
 
   @fields = case Facter.value('os.family')
             when 'Solaris'
@@ -300,6 +301,41 @@ Puppet::Type.type(:mount).provide(
       end
     end
     instances
+  end
+
+  def self.initvars
+    @flushed = []
+    super
+  end
+
+  # ParsedFile only calls flush_target when a target actually needs
+  # writing, so recording it here means a real change happened, not just
+  # that a mount resource was evaluated.
+  def self.flush_target(target)
+    super
+    (@flushed ||= []) << target
+  end
+
+  # Called once per transaction, after every mount resource has been
+  # evaluated (see Puppet::Transaction#evaluate). Reloading systemd here,
+  # instead of after every individual mount resource, means a catalog with
+  # several changed mounts only triggers a single reload, and only when
+  # fstab itself was actually rewritten. Without this, systemd's own
+  # generated .mount/.automount units (and anything else that reads fstab,
+  # e.g. 'mount -a') can keep using stale options until the next reboot or
+  # a manual 'systemctl daemon-reload'.
+  def self.post_resource_eval
+    last_flushed = @flushed || []
+    @flushed = []
+
+    return unless last_flushed.include?(default_target)
+    return unless Facter.value(:kernel) == 'Linux' && File.exist?('/run/systemd/system')
+
+    begin
+      systemctl('daemon-reload')
+    rescue Puppet::ExecutionFailure => e
+      Puppet.warning _('systemctl daemon-reload failed after updating %{target}: %{detail}') % { target: default_target, detail: e.message }
+    end
   end
 
   def flush
