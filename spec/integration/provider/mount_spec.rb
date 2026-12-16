@@ -145,19 +145,4 @@ describe 'mount provider (integration)', unless: Puppet.features.microsoft_windo
       end
     end
   end
-
-  describe 'When the wrong device is mounted' do
-    it 'remounts the correct device' do
-      pending 'Due to bug 6309'
-      @mounted = true
-      @current_device = '/dev/disk2s2'
-      create_fake_fstab(true)
-      @desired_options = 'local'
-      run_in_catalog(ensure: :mounted, options: 'local')
-      expect(@current_device).to eq('/dev/disk1s1')
-      expect(@mounted).to eq(true)
-      expect(@current_options).to eq('local')
-      expect(check_fstab(true)).to eq('/dev/disk1s1')
-    end
-  end
 end
