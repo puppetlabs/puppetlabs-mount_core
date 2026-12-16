@@ -284,6 +284,34 @@ Puppet::Type.newtype(:mount, self_refresh: true) do
     end
   end
 
+  feature :systemd, 'The provider can reload systemd and restart the mount unit it generates.',
+          methods: [:systemd_remount]
+
+  newparam(:manage_systemd, required_features: :systemd) do
+    desc "Whether to keep systemd in sync with this mount when it changes,
+        instead of the normal remount behavior: runs `systemctl
+        daemon-reload` followed by `systemctl restart` on the mount's
+        generated unit. Without this, systemd's own view of the mount
+        (used for automount units, dependent services such as those with
+        `RequiresMountsFor=`, and anything re-triggered by systemd itself,
+        like a reboot) can go stale after a change, since neither `mount -o
+        remount` nor a plain unmount/remount tell systemd to re-read
+        `/etc/fstab`.
+
+        This happens as part of this specific mount resource's own refresh,
+        so it is ordered normally -- unlike running `systemctl
+        daemon-reload` out-of-band, anything that `require`s or `subscribe`s
+        to this mount sees the fully-updated systemd state.
+
+        Only available on providers that declare the `systemd` feature
+        (the `systemd` provider, selected automatically on hosts that have
+        systemd). Defaults to false, so existing behavior is unchanged
+        unless you opt in."
+
+    newvalues(:true, :false)
+    defaultto :false
+  end
+
   def refresh
     # Only remount if we're supposed to be mounted.
     provider.remount if should(:fstype) != 'swap' && provider.mounted?

@@ -43,6 +43,10 @@ describe Puppet::Type.type(:mount), unless: Puppet.features.microsoft_windows? d
     expect(described_class.provider_feature(:refreshable).methods).to eq([:remount])
   end
 
+  it 'has a :systemd feature that requires the :systemd_remount method' do
+    expect(described_class.provider_feature(:systemd).methods).to eq([:systemd_remount])
+  end
+
   it 'has no default value for :ensure' do
     mount = described_class.new(name: 'yay')
     expect(mount.should(:ensure)).to be_nil
@@ -53,7 +57,7 @@ describe Puppet::Type.type(:mount), unless: Puppet.features.microsoft_windows? d
   end
 
   describe 'when validating attributes' do
-    [:name, :remounts, :provider].each do |param|
+    [:name, :remounts, :provider, :manage_systemd].each do |param|
       it "has a #{param} parameter" do
         expect(described_class.attrtype(param)).to eq(:param)
       end
@@ -293,6 +297,35 @@ describe Puppet::Type.type(:mount), unless: Puppet.features.microsoft_windows? d
 
       it 'defaults to 0' do
         expect(described_class.new(name: '/foo', ensure: :present)[:dump]).to eq(0)
+      end
+    end
+
+    describe 'for manage_systemd' do
+      let :systemd_providerclass do
+        described_class.provide(:fake_systemd_mount_provider, parent: providerclass) do
+          def systemd_remount; end
+        end
+      end
+
+      it 'is not managed by providers without the :systemd feature' do
+        resource = described_class.new(name: '/foo', manage_systemd: true, provider: providerclass.new(name: '/foo'))
+        expect(resource[:manage_systemd]).to be_nil
+      end
+
+      it 'defaults to false on providers with the :systemd feature' do
+        resource = described_class.new(name: '/foo', provider: systemd_providerclass.new(name: '/foo'))
+        expect(resource[:manage_systemd]).to eq(:false)
+      end
+
+      it 'supports true and false on providers with the :systemd feature' do
+        provider = systemd_providerclass.new(name: '/foo')
+        expect { described_class.new(name: '/foo', manage_systemd: true, provider:) }.not_to raise_error
+        expect { described_class.new(name: '/foo', manage_systemd: false, provider:) }.not_to raise_error
+      end
+
+      it 'does not support other values on providers with the :systemd feature' do
+        provider = systemd_providerclass.new(name: '/foo')
+        expect { described_class.new(name: '/foo', manage_systemd: 'sometimes', provider:) }.to raise_error Puppet::Error, %r{Invalid value}
       end
     end
 

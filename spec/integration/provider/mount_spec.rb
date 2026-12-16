@@ -53,7 +53,13 @@ describe 'mount provider (integration)', unless: Puppet.features.microsoft_windo
   end
 
   after :each do
-    Puppet::Type::Mount::ProviderParsed.clear # Work around bug #6628
+    # Work around bug #6628. Each parsedfile-based provider tracks its own
+    # class-level fstab records independently, so with more than one
+    # provider (e.g. :systemd alongside :parsed) every one needs clearing,
+    # not just whichever happened to be the default when this was written.
+    Puppet::Type.type(:mount).providers.each do |name|
+      Puppet::Type.type(:mount).provider(name).clear
+    end
   end
 
   def check_fstab(expected_to_be_present)
