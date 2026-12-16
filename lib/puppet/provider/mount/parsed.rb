@@ -227,7 +227,11 @@ Puppet::Type.type(:mount).provide(
       # Eat the trailing slash(es) of mountpoints in fstab
       # This mimics the behavior of munging the resource title
       record[:name]&.gsub!(%r{^(.+?)/*$}, '\1')
-      record[:ensure] = :unmounted if record[:record_type] == :parsed
+      # Compare against this class's own name (not a hardcoded :parsed)
+      # since this method is inherited as-is by other parsedfile-based
+      # mount providers (e.g. :systemd), whose own records are tagged with
+      # their own name, not :parsed.
+      record[:ensure] = :unmounted if record[:record_type] == name
       record
     end
   end

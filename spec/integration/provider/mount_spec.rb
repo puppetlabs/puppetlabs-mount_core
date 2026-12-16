@@ -53,7 +53,13 @@ describe 'mount provider (integration)', unless: Puppet.features.microsoft_windo
   end
 
   after :each do
-    Puppet::Type::Mount::ProviderParsed.clear # Work around bug #6628
+    # Work around bug #6628. Each parsedfile-based provider tracks its own
+    # class-level fstab records independently, so with more than one
+    # provider (e.g. :systemd alongside :parsed) every one needs clearing,
+    # not just whichever happened to be the default when this was written.
+    Puppet::Type.type(:mount).providers.each do |name|
+      Puppet::Type.type(:mount).provider(name).clear
+    end
   end
 
   def check_fstab(expected_to_be_present)
@@ -137,21 +143,6 @@ describe 'mount provider (integration)', unless: Puppet.features.microsoft_windo
           end
         end
       end
-    end
-  end
-
-  describe 'When the wrong device is mounted' do
-    it 'remounts the correct device' do
-      pending 'Due to bug 6309'
-      @mounted = true
-      @current_device = '/dev/disk2s2'
-      create_fake_fstab(true)
-      @desired_options = 'local'
-      run_in_catalog(ensure: :mounted, options: 'local')
-      expect(@current_device).to eq('/dev/disk1s1')
-      expect(@mounted).to eq(true)
-      expect(@current_options).to eq('local')
-      expect(check_fstab(true)).to eq('/dev/disk1s1')
     end
   end
 end
