@@ -284,7 +284,34 @@ Puppet::Type.newtype(:mount, self_refresh: true) do
     end
   end
 
+  newparam(:daemon_reload) do
+    desc "Whether to run `systemctl daemon-reload` after this mount's fstab
+        entry changes, on systems that have systemd. systemd generates its
+        own `.mount`/`.automount` units from `/etc/fstab`, but only
+        regenerates them at boot or on an explicit `daemon-reload` -- not
+        when Puppet rewrites the file. Without this, systemd can later
+        re-establish the mount (an automount idle-timeout, a dependent
+        service restart, or anything else that acts on the mount unit
+        directly) using its own stale, previously-generated unit, silently
+        reverting the change. Has no effect on platforms without systemd."
+
+    newvalues(:true, :false)
+    defaultto :false
+  end
+
   def refresh
+    # daemon_reload isn't handled here: Transaction::EventManager never
+    # queues this self-refresh event at all when the resource is being
+    # deleted, and if the provider's own flush later raises (e.g. a
+    # pending initial mount failing), this refresh is never reached
+    # either. Both would leave systemd's cache permanently stale with no
+    # later chance to correct it, since a subsequent run would find
+    # fstab already matching the desired value and have nothing left to
+    # resync. The provider instead reloads directly from its own #flush,
+    # right after the write that makes the reload meaningful actually
+    # lands on disk, before anything further (an initial mount attempt)
+    # gets a chance to fail.
+
     # Only remount if we're supposed to be mounted.
     provider.remount if should(:fstype) != 'swap' && provider.mounted?
   end

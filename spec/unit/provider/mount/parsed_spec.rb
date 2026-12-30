@@ -1,5 +1,7 @@
 require 'spec_helper'
 require 'shared_behaviours/all_parsedfile_providers'
+require 'tempfile'
+require 'puppet/file_bucket/dipper'
 
 # TODO: We've recently dropped running specs on Solaris because it was poor ROI.
 # This file has a ton of tiptoeing around Solaris that we should ultimately
@@ -383,6 +385,93 @@ FSTAB
         described_class.prefetch(resource_hash)
         expect(res_absent.provider.get(:ensure)).to eq(:absent)
       end
+    end
+  end
+
+  describe '#daemon_reload' do
+    let :resource do
+      Puppet::Type.type(:mount).new(name: '/mnt/pa9015', provider: described_class.name, daemon_reload: true)
+    end
+
+    let :provider do
+      described_class.new(resource)
+    end
+
+    # #mark_target_modified is what ParsedFile's generated field setters
+    # (and #create/#destroy) call when this resource's own persisted
+    # fstab fields actually change, so setting the flag here stands in
+    # for that without needing to drive real property syncing.
+    context "when this resource's fstab entry changed" do
+      before :each do
+        provider.instance_variable_set(:@fstab_field_changed, true)
+      end
+
+      it 'runs systemctl daemon-reload when systemd is present' do
+        allow(Puppet::FileSystem).to receive(:exist?).and_call_original
+        allow(Puppet::FileSystem).to receive(:exist?).with('/run/systemd/system').and_return(true)
+        expect(provider).to receive(:systemctl).with('daemon-reload')
+
+        provider.daemon_reload
+      end
+
+      it 'does nothing without systemd' do
+        allow(Puppet::FileSystem).to receive(:exist?).and_call_original
+        allow(Puppet::FileSystem).to receive(:exist?).with('/run/systemd/system').and_return(false)
+        expect(provider).not_to receive(:systemctl)
+
+        provider.daemon_reload
+      end
+
+      it 'does nothing when daemon_reload is left at its default (false)' do
+        resource[:daemon_reload] = :false
+        allow(Puppet::FileSystem).to receive(:exist?).and_call_original
+        allow(Puppet::FileSystem).to receive(:exist?).with('/run/systemd/system').and_return(true)
+        expect(provider).not_to receive(:systemctl)
+
+        provider.daemon_reload
+      end
+    end
+
+    it "does nothing if this resource's fstab entry never changed, even with systemd present" do
+      allow(Puppet::FileSystem).to receive(:exist?).and_call_original
+      allow(Puppet::FileSystem).to receive(:exist?).with('/run/systemd/system').and_return(true)
+      expect(provider).not_to receive(:systemctl)
+
+      provider.daemon_reload
+    end
+  end
+
+  describe '#flush' do
+    # A real tmp file target, not the system's actual default_target:
+    # ParsedFile's class-level @modified tracking isn't scoped to this
+    # example, so writing to the real /etc/fstab here would both be
+    # unsafe and leak into later examples/files sharing this provider
+    # class in the same process.
+    let :fake_target do
+      path = Tempfile.new('mount_spec_fstab').path
+      File.write(path, '')
+      path
+    end
+
+    let :resource do
+      Puppet::Type.type(:mount).new(name: '/mnt/pa9015', provider: described_class.name, daemon_reload: true, target: fake_target)
+    end
+
+    let :provider do
+      described_class.new(resource)
+    end
+
+    it 'reloads systemd before attempting a pending initial mount, so a failed mount cannot prevent it' do
+      allow(Puppet::FileSystem).to receive(:exist?).and_call_original
+      allow(Puppet::FileSystem).to receive(:exist?).with('/run/systemd/system').and_return(true)
+      allow_any_instance_of(Puppet::FileBucket::Dipper).to receive(:backup) # Don't back up to the filebucket
+      provider.instance_variable_set(:@fstab_field_changed, true)
+      provider.property_hash[:needs_mount] = true
+
+      expect(provider).to receive(:systemctl).with('daemon-reload').ordered
+      expect(provider).to receive(:mountcmd).ordered.and_raise(Puppet::ExecutionFailure, 'mount failed')
+
+      expect { provider.flush }.to raise_error(Puppet::ExecutionFailure, 'mount failed')
     end
   end
 end

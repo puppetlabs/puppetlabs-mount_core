@@ -19,6 +19,10 @@ Puppet::Type.type(:mount).provide(
   @doc = 'Manages filesystem mounts'
 
   commands mountcmd: 'mount', umount: 'umount'
+  # optional_commands, not commands -- commands would make this provider
+  # (the default on every platform) unsuitable wherever systemctl isn't
+  # present, instead of simply not offering the daemon_reload parameter.
+  optional_commands systemctl: 'systemctl'
 
   @fields = case Facter.value('os.family')
             when 'Solaris'
@@ -302,9 +306,62 @@ Puppet::Type.type(:mount).provide(
     instances
   end
 
+  # ParsedFile's generated per-field setters (device=, fstype=, options=,
+  # etc.) and #create/#destroy all call this -- a precise, per-resource
+  # signal that this mount's own persisted fstab fields (or its entry's
+  # existence) actually changed. #flush itself isn't precise enough:
+  # Transaction::ResourceHarness calls it whenever *any* property synced,
+  # including an ensure-only transition (e.g. :unmounted -> :mounted on
+  # an entry that's already present) that touches no fstab field at all.
+  # And tracking at the target/file level (e.g. ParsedFile's own
+  # flush_target) isn't precise enough either: in a transaction with
+  # several mounts sharing one fstab, that would flag this resource as
+  # "changed" just because some *other* mount's line was rewritten.
+  def mark_target_modified
+    @fstab_field_changed = true
+    super
+  end
+
   def flush
     needs_mount = @property_hash.delete(:needs_mount)
     super
+    # Reload right after the write that makes it meaningful actually
+    # lands on disk (not from #refresh, and not from the :ensure
+    # property's :absent newvalue), and before the one thing that can
+    # still fail afterward (the pending initial mount below). Two
+    # failure modes make this the only place that's always reached:
+    # Transaction::EventManager never queues a self-refresh event for a
+    # resource being deleted, so #refresh is never called at all when
+    # removing an entry; and if the initial mount below raises, #flush
+    # itself raises with it, which Resource::Harness treats as this
+    # resource having failed -- also suppressing the self-refresh event
+    # that would otherwise call #refresh for a freshly-created entry.
+    # Either way, a later run would find fstab already matching the
+    # desired value, with no out-of-sync property left to retry the
+    # reload with -- this is the only chance it gets.
+    daemon_reload
     mount if needs_mount
+  end
+
+  # Tell systemd to re-read /etc/fstab, so its generated .mount/.automount
+  # units stop pointing at whatever this mount's options used to be. A
+  # no-op unless this resource's own fstab fields actually changed, the
+  # resource asked for it, and systemd is present (e.g. not on AIX,
+  # Solaris, the BSDs).
+  def daemon_reload
+    return unless @fstab_field_changed
+    return unless @resource[:daemon_reload] == :true
+    return unless Puppet::FileSystem.exist?('/run/systemd/system')
+
+    systemctl('daemon-reload')
+    # The type calls #flush more than once in a single transaction for
+    # some ensure transitions (Mount#syncothers, and the :ghost branch
+    # of newvalue(:unmounted), both flush explicitly mid-sync, ahead of
+    # Transaction::ResourceHarness's own end-of-evaluate flush) --
+    # without clearing this, that second flush would reload again for
+    # the same already-reported change. A field changing again after
+    # this point re-sets it fresh via #mark_target_modified, so this
+    # doesn't suppress a genuinely new, later change in the same run.
+    @fstab_field_changed = false
   end
 end
