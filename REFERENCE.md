@@ -58,7 +58,7 @@ Valid values are `1` or `0` (or `2` on FreeBSD). Default is `0`.
 
 Valid values: `defined`, `present`, `unmounted`, `absent`, `mounted`
 
-Aliases: `"present"=>"defined"`
+Aliases: `"present" => "defined"`
 
 Control what to do with this mount. Set this attribute to
 `unmounted` to make sure the filesystem is in the filesystem table
@@ -96,9 +96,26 @@ those providers that write to disk.
 
 The following parameters are available in the `mount` type.
 
+* [`daemon_reload`](#-mount--daemon_reload)
 * [`name`](#-mount--name)
 * [`provider`](#-mount--provider)
 * [`remounts`](#-mount--remounts)
+
+##### <a name="-mount--daemon_reload"></a>`daemon_reload`
+
+Valid values: `true`, `false`
+
+Whether to run `systemctl daemon-reload` after this mount's fstab
+entry changes, on systems that have systemd. systemd generates its
+own `.mount`/`.automount` units from `/etc/fstab`, but only
+regenerates them at boot or on an explicit `daemon-reload` -- not
+when Puppet rewrites the file. Without this, systemd can later
+re-establish the mount (an automount idle-timeout, a dependent
+service restart, or anything else that acts on the mount unit
+directly) using its own stale, previously-generated unit, silently
+reverting the change. Has no effect on platforms without systemd.
+
+Default value: `false`
 
 ##### <a name="-mount--name"></a>`name`
 

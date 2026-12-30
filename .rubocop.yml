@@ -88,6 +88,7 @@ RSpec/InstanceVariable:
 RSpec/AnyInstance:
   Exclude:
   - spec/integration/provider/mount_spec.rb
+  - spec/unit/provider/mount/parsed_spec.rb
 RSpec/ExpectInHook:
   Exclude:
   - spec/integration/provider/mount_spec.rb
